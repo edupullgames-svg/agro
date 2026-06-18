@@ -1,6 +1,6 @@
 import { SignJWT, jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
-import { query, queryOne, isDemoMode } from './db'
+import { query, queryOne, safeQuery } from './db'
 import bcrypt from 'bcryptjs'
 import type { User, UserRole } from './types'
 
@@ -52,12 +52,13 @@ export async function getCurrentUser(): Promise<User | null> {
   const session = await verifySession()
   if (!session) return null
   
-  const user = await queryOne<User>(
+  const users = await safeQuery<User[]>(
     'SELECT * FROM users WHERE id = ?',
-    [session.userId]
+    [session.userId],
+    [],
   )
   
-  return user
+  return users[0] ?? null
 }
 
 export async function logout(): Promise<void> {
@@ -110,7 +111,7 @@ export async function loginUser(
   // Check if identifier looks like an email
   const isEmail = identifier.includes('@')
   
-  const user = await queryOne<User & { password_hash: string; demo_password?: string }>(
+  const user = await queryOne<User & { password_hash: string }>(
     isEmail 
       ? 'SELECT * FROM users WHERE email = ? AND is_active = true'
       : 'SELECT * FROM users WHERE phone = ? AND is_active = true',
@@ -119,14 +120,7 @@ export async function loginUser(
   
   if (!user) return null
   
-  // In demo mode, compare with plain text demo_password
-  let isValid = false
-  if (isDemoMode() && user.demo_password) {
-    isValid = password === user.demo_password
-  } else {
-    isValid = await verifyPassword(password, user.password_hash)
-  }
-  
+  const isValid = await verifyPassword(password, user.password_hash)
   if (!isValid) return null
   
   // Update last login

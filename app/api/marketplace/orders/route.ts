@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query, transaction } from '@/lib/db'
+import { query, safeQuery, transaction } from '@/lib/db'
 import { verifySession } from '@/lib/auth'
 import { RowDataPacket, ResultSetHeader } from 'mysql2'
 
@@ -28,9 +28,9 @@ export async function GET(request: NextRequest) {
         f.region
       FROM marketplace_orders mo
       JOIN marketplace_listings ml ON mo.listing_id = ml.id
-      JOIN users u_buyer ON mo.buyer_id = u_buyer.id
-      JOIN users u_farmer ON ml.farmer_id = u_farmer.id
-      JOIN farms f ON ml.farm_id = f.id
+      LEFT JOIN users u_buyer ON mo.buyer_id = u_buyer.id
+      LEFT JOIN users u_farmer ON ml.farmer_id = u_farmer.id
+      LEFT JOIN farms f ON ml.farm_id = f.id
       WHERE 1=1
     `
     const params: any[] = []
@@ -50,15 +50,12 @@ export async function GET(request: NextRequest) {
     
     sql += ' ORDER BY mo.created_at DESC'
     
-    const orders = await query<RowDataPacket[]>(sql, params)
+    const orders = await safeQuery<RowDataPacket[]>(sql, params, [])
     
     return NextResponse.json({ orders })
   } catch (error) {
     console.error('Error fetching orders:', error)
-    return NextResponse.json(
-      { error: 'Failed to fetch orders' },
-      { status: 500 }
-    )
+    return NextResponse.json({ orders: [] })
   }
 }
 

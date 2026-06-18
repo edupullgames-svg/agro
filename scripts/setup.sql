@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
   role ENUM('farmer', 'buyer', 'expert', 'admin') NOT NULL,
   language ENUM('en', 'af', 'oshi', 'herero') DEFAULT 'en',
   profile_image VARCHAR(500),
+  subscription_tier ENUM('free', 'standard', 'premium') DEFAULT 'free',
+  subscription_expires_at TIMESTAMP NULL,
   is_verified BOOLEAN DEFAULT FALSE,
   is_active BOOLEAN DEFAULT TRUE,
   last_login TIMESTAMP NULL,
@@ -91,6 +93,7 @@ CREATE TABLE IF NOT EXISTS crops (
   id INT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(100) NOT NULL,
   name_local VARCHAR(100),
+  plant_type ENUM('fruits', 'vegetables', 'root') NOT NULL DEFAULT 'vegetables',
   category ENUM('grain', 'vegetable', 'fruit', 'legume', 'root') NOT NULL,
   growing_season_start TINYINT NOT NULL,
   growing_season_end TINYINT NOT NULL,
@@ -297,6 +300,253 @@ CREATE TABLE IF NOT EXISTS notifications (
   INDEX idx_user (user_id),
   INDEX idx_read (is_read)
 );
+
+-- Namibia regions (reference data)
+CREATE TABLE IF NOT EXISTS regions (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(100) NOT NULL UNIQUE
+);
+
+-- Farms (operational unit owned by a user)
+CREATE TABLE IF NOT EXISTS farms (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  user_id INT,
+  name VARCHAR(255),
+  region VARCHAR(100),
+  address VARCHAR(255),
+  size DECIMAL(10,2),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_user (user_id)
+);
+
+-- Plots within a farm
+CREATE TABLE IF NOT EXISTS plots (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  farm_id INT NOT NULL,
+  name VARCHAR(255),
+  size_hectares DECIMAL(10,2),
+  soil_type VARCHAR(100),
+  irrigation_type VARCHAR(100),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE,
+  INDEX idx_farm (farm_id)
+);
+
+-- Simple crop type catalogue used by the marketplace planting reference
+CREATE TABLE IF NOT EXISTS crop_types (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(100),
+  category VARCHAR(50)
+);
+
+-- Lightweight plantings linked to farms (used by marketplace listings)
+CREATE TABLE IF NOT EXISTS plantings (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  user_id INT,
+  crop_type_id INT,
+  farm_id INT,
+  planting_date DATE,
+  expected_harvest_date DATE,
+  current_stage VARCHAR(100),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (crop_type_id) REFERENCES crop_types(id) ON DELETE SET NULL,
+  FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE SET NULL,
+  INDEX idx_user (user_id),
+  INDEX idx_farm (farm_id)
+);
+
+-- Marketplace listings (consumer-facing produce / livestock sales)
+CREATE TABLE IF NOT EXISTS marketplace_listings (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  farmer_id INT,
+  farm_id INT,
+  planting_id INT,
+  title VARCHAR(255),
+  description TEXT,
+  image_url LONGTEXT,
+  unit VARCHAR(50),
+  price_per_unit DECIMAL(10,2),
+  quantity INT,
+  available_quantity INT,
+  status VARCHAR(20) DEFAULT 'active',
+  delivery_options VARCHAR(255),
+  accepts_preorders BOOLEAN DEFAULT FALSE,
+  location VARCHAR(255),
+  whatsapp_number VARCHAR(50),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (farmer_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE SET NULL,
+  FOREIGN KEY (planting_id) REFERENCES plantings(id) ON DELETE SET NULL,
+  INDEX idx_farmer (farmer_id),
+  INDEX idx_status (status)
+);
+
+-- Additional images for a marketplace listing
+CREATE TABLE IF NOT EXISTS marketplace_listing_images (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  listing_id INT NOT NULL,
+  image_url VARCHAR(500) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (listing_id) REFERENCES marketplace_listings(id) ON DELETE CASCADE,
+  INDEX idx_listing (listing_id)
+);
+
+-- Marketplace orders placed by buyers against listings
+CREATE TABLE IF NOT EXISTS marketplace_orders (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  listing_id INT,
+  buyer_id INT,
+  quantity INT,
+  total_amount DECIMAL(12,2),
+  delivery_method VARCHAR(50) DEFAULT 'pickup',
+  delivery_address VARCHAR(255),
+  notes TEXT,
+  is_preorder BOOLEAN DEFAULT FALSE,
+  status VARCHAR(50) DEFAULT 'pending',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (listing_id) REFERENCES marketplace_listings(id) ON DELETE CASCADE,
+  FOREIGN KEY (buyer_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_listing (listing_id),
+  INDEX idx_buyer (buyer_id),
+  INDEX idx_status (status)
+);
+
+-- Recorded market prices per crop / region
+CREATE TABLE IF NOT EXISTS market_prices (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT,
+  region VARCHAR(100),
+  price_per_kg DECIMAL(10,2),
+  recorded_date DATE,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+-- Farm financials
+CREATE TABLE IF NOT EXISTS farm_income (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  farmer_id INT,
+  income_date DATE,
+  amount DECIMAL(10,2),
+  source VARCHAR(100),
+  description TEXT,
+  INDEX idx_farmer (farmer_id)
+);
+
+CREATE TABLE IF NOT EXISTS farm_expenses (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  farmer_id INT,
+  expense_date DATE,
+  amount DECIMAL(10,2),
+  category VARCHAR(100),
+  description TEXT,
+  INDEX idx_farmer (farmer_id)
+);
+
+-- Crop knowledge base (agronomic reference linked to the crops catalogue)
+CREATE TABLE IF NOT EXISTS crop_growth_stages (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  stage_order INT NOT NULL,
+  stage_name VARCHAR(100) NOT NULL,
+  duration_days INT,
+  instructions TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_farming_guides (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  land_preparation TEXT,
+  planting_method TEXT,
+  seed_depth_cm DECIMAL(5,2),
+  row_spacing_cm DECIMAL(5,2),
+  plant_spacing_cm DECIMAL(5,2),
+  irrigation_method VARCHAR(100),
+  fertilizer_requirements TEXT,
+  weed_management TEXT,
+  harvesting_method TEXT,
+  storage_method TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_diseases (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  disease_name VARCHAR(255),
+  symptoms TEXT,
+  treatment TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_pests (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  pest_name VARCHAR(255),
+  symptoms TEXT,
+  control_method TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_climate_requirements (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  min_temperature DECIMAL(5,2),
+  max_temperature DECIMAL(5,2),
+  rainfall_min_mm INT,
+  rainfall_max_mm INT,
+  drought_tolerance ENUM('low', 'medium', 'high'),
+  frost_tolerance ENUM('low', 'medium', 'high'),
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_planting_calendar (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  region_name VARCHAR(100),
+  planting_start_month TINYINT,
+  planting_end_month TINYINT,
+  harvest_start_month TINYINT,
+  harvest_end_month TINYINT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_region_suitability (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  region_name VARCHAR(100),
+  suitability ENUM('excellent', 'good', 'moderate', 'poor'),
+  notes TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+CREATE TABLE IF NOT EXISTS crop_yield_data (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  crop_id INT NOT NULL,
+  average_yield_per_hectare DECIMAL(10,2),
+  unit VARCHAR(50),
+  farmgate_price_min DECIMAL(10,2),
+  farmgate_price_max DECIMAL(10,2),
+  notes TEXT,
+  FOREIGN KEY (crop_id) REFERENCES crops(id) ON DELETE CASCADE,
+  INDEX idx_crop (crop_id)
+);
+
+-- Seed the 14 regions of Namibia
+INSERT INTO regions (name) VALUES
+('Erongo'), ('Hardap'), ('Karas'), ('Kavango East'), ('Kavango West'),
+('Khomas'), ('Kunene'), ('Ohangwena'), ('Omaheke'), ('Omusati'),
+('Oshana'), ('Oshikoto'), ('Otjozondjupa'), ('Zambezi')
+ON DUPLICATE KEY UPDATE name = name;
 
 -- Insert default crops for Namibia
 INSERT INTO crops (name, name_local, category, growing_season_start, growing_season_end, days_to_harvest, water_needs, soil_type, suitable_regions, description) VALUES

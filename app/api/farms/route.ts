@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
     
     const body = await request.json()
-    const { name, region, address, size, size_unit, coordinates } = body
+    const { name, region, address, size } = body
     
     if (!name || !region) {
       return NextResponse.json(
@@ -50,16 +50,14 @@ export async function POST(request: NextRequest) {
     }
     
     const result = await query<ResultSetHeader>(
-      `INSERT INTO farms (user_id, name, region, address, size, size_unit, coordinates)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO farms (user_id, name, region, address, size)
+       VALUES (?, ?, ?, ?, ?)`,
       [
         session.userId,
         name,
         region,
         address || null,
         size || null,
-        size_unit || 'hectares',
-        coordinates ? JSON.stringify(coordinates) : null
       ]
     )
     

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query, transaction } from '@/lib/db'
+import { query, safeQuery } from '@/lib/db'
 import { verifySession } from '@/lib/auth'
 import { RowDataPacket, ResultSetHeader } from 'mysql2'
 
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
         u.name as farmer_name,
         u.phone as farmer_phone,
         f.name as farm_name,
-        f.region,
+        COALESCE(f.region, ml.location) as region,
         f.address as farm_address,
         ct.name as crop_name,
         ct.category as crop_category,
@@ -26,8 +26,8 @@ export async function GET(request: NextRequest) {
         p.current_stage,
         (SELECT COUNT(*) FROM marketplace_orders mo WHERE mo.listing_id = ml.id) as order_count
       FROM marketplace_listings ml
-      JOIN users u ON ml.farmer_id = u.id
-      JOIN farms f ON ml.farm_id = f.id
+      LEFT JOIN users u ON ml.farmer_id = u.id
+      LEFT JOIN farms f ON ml.farm_id = f.id
       LEFT JOIN plantings p ON ml.planting_id = p.id
       LEFT JOIN crop_types ct ON p.crop_type_id = ct.id
       WHERE 1=1
@@ -37,8 +37,9 @@ export async function GET(request: NextRequest) {
     if (type === 'mine' && session) {
       sql += ' AND ml.farmer_id = ?'
       params.push(session.userId)
-    } else if (type === 'available') {
-      sql += ''
+    } else {
+      // Public marketplace browsing only shows active listings
+      sql += " AND ml.status = 'active'"
     }
     
     if (category) {
@@ -47,21 +48,18 @@ export async function GET(request: NextRequest) {
     }
     
     if (region) {
-      sql += ' AND f.region = ?'
-      params.push(region)
+      sql += ' AND (f.region = ? OR ml.location = ?)'
+      params.push(region, region)
     }
     
     sql += ' ORDER BY ml.created_at DESC'
     
-    const listings = await query<RowDataPacket[]>(sql, params)
+    const listings = await safeQuery<RowDataPacket[]>(sql, params, [])
     
     return NextResponse.json({ listings })
   } catch (error) {
     console.error('Error fetching listings:', error)
-    return NextResponse.json(
-      { error: 'Failed to fetch listings' },
-      { status: 500 }
-    )
+    return NextResponse.json({ listings: [] })
   }
 }
 
